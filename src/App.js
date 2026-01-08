@@ -1,11 +1,11 @@
 import React, { useState } from "react";
 import Modal from "react-modal";
 import * as XLSX from "xlsx";
-import jsPDF from "jspdf";
 import Tesseract from "tesseract.js";
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist/legacy/build/pdf";
 import mammoth from "mammoth";
-import './App.css'
+import "./App.css";
+
 Modal.setAppElement("#root");
 
 GlobalWorkerOptions.workerSrc =
@@ -21,6 +21,17 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState(0);
 
+  // NEW — language state
+  const [language, setLanguage] = useState("auto");
+
+  // detect best OCR language automatically
+  async function detectLanguage(canvas) {
+    const eng = await Tesseract.recognize(canvas, "eng");
+    const tam = await Tesseract.recognize(canvas, "tam");
+
+    return eng.data.confidence > tam.data.confidence ? "eng" : "tam";
+  }
+
   const handleConvert = async () => {
     if (!file || !fromType || !toType) {
       alert("Select all fields");
@@ -31,22 +42,23 @@ export default function App() {
     setProgress(0);
 
     try {
-      /* IMAGE → EXCEL (Tamil OCR) */
+      // IMAGE → EXCEL
       if (fromType === "image" && toType === "excel") {
         const img = await loadImageToCanvas(file);
+        preprocess(img.canvas);
 
-        const result = await Tesseract.recognize(img.canvas, "tam", {
+        let langToUse = language === "auto" ? await detectLanguage(img.canvas) : language;
+
+        const result = await Tesseract.recognize(img.canvas, langToUse, {
           logger: (m) => {
-            if (m.status === "recognizing text") {
-              setProgress(m.progress);
-            }
+            if (m.status === "recognizing text") setProgress(m.progress);
           },
         });
 
         exportToExcel(result.data.text);
       }
 
-      /* PDF → EXCEL (Tamil OCR) */
+      // PDF → EXCEL
       if (fromType === "pdf" && toType === "excel") {
         const buffer = await file.arrayBuffer();
         const pdf = await getDocument({ data: buffer }).promise;
@@ -55,7 +67,7 @@ export default function App() {
 
         for (let i = 1; i <= pdf.numPages; i++) {
           const page = await pdf.getPage(i);
-          const viewport = page.getViewport({ scale: 3 }); // HIGH DPI
+          const viewport = page.getViewport({ scale: 3 });
 
           const canvas = document.createElement("canvas");
           const ctx = canvas.getContext("2d");
@@ -65,11 +77,14 @@ export default function App() {
 
           await page.render({ canvasContext: ctx, viewport }).promise;
 
-          const result = await Tesseract.recognize(canvas, "tam", {
+          preprocess(canvas);
+
+          let langToUse = language === "auto" ? await detectLanguage(canvas) : language;
+
+          const result = await Tesseract.recognize(canvas, langToUse, {
             logger: (m) => {
-              if (m.status === "recognizing text") {
+              if (m.status === "recognizing text")
                 setProgress((i - 1 + m.progress) / pdf.numPages);
-              }
             },
           });
 
@@ -79,7 +94,7 @@ export default function App() {
         exportToExcel(fullText);
       }
 
-      /* WORD → EXCEL */
+      // WORD → EXCEL
       if (fromType === "word" && toType === "excel") {
         const arrayBuffer = await file.arrayBuffer();
         const result = await mammoth.extractRawText({ arrayBuffer });
@@ -87,7 +102,7 @@ export default function App() {
       }
     } catch (err) {
       console.error(err);
-      alert("OCR failed");
+      alert("Conversion failed");
     }
 
     setLoading(false);
@@ -104,6 +119,7 @@ export default function App() {
           Open Converter
         </button>
       )}
+
       <Modal
         isOpen={open}
         onRequestClose={() => setOpen(false)}
@@ -111,13 +127,10 @@ export default function App() {
         overlayClassName="modal-backdrop fade show"
       >
         <div className="modal-content p-4 rounded-4 shadow-lg">
-
-          {/* Header */}
           <h3 className="text-center fw-bold mb-4">Extractor</h3>
 
-          {/* Form */}
           <div className="row g-3 mb-3">
-            <div className="col-md-6">
+            <div className="col-md-4">
               <label className="form-label fw-semibold">From</label>
               <select
                 value={fromType}
@@ -126,12 +139,14 @@ export default function App() {
               >
                 <option value="">Select format</option>
                 {formats.map((f) => (
-                  <option key={f} value={f}>{f}</option>
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
                 ))}
               </select>
             </div>
 
-            <div className="col-md-6">
+            <div className="col-md-4">
               <label className="form-label fw-semibold">To</label>
               <select
                 value={toType}
@@ -140,6 +155,21 @@ export default function App() {
               >
                 <option value="">Select format</option>
                 <option value="excel">Excel</option>
+              </select>
+            </div>
+
+            {/* NEW LANGUAGE DROPDOWN */}
+            <div className="col-md-4">
+              <label className="form-label fw-semibold">Language</label>
+              <select
+                value={language}
+                className="form-select"
+                onChange={(e) => setLanguage(e.target.value)}
+              >
+                <option value="auto">Auto Detect</option>
+                <option value="tam">Tamil</option>
+                <option value="eng">English</option>
+                <option value="tam+eng">Tamil + English</option>
               </select>
             </div>
 
@@ -153,7 +183,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Progress */}
           {loading && (
             <div className="mb-3">
               <div className="progress">
@@ -168,7 +197,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Buttons */}
           <div className="d-flex justify-content-between mt-4">
             <button
               onClick={handleConvert}
@@ -185,15 +213,13 @@ export default function App() {
               Close
             </button>
           </div>
-
         </div>
       </Modal>
     </div>
-
   );
 }
 
-
+// load image into canvas
 function loadImageToCanvas(file) {
   return new Promise((resolve) => {
     const img = new Image();
@@ -215,6 +241,7 @@ function loadImageToCanvas(file) {
   });
 }
 
+// improved preprocessing
 function preprocess(canvas) {
   const ctx = canvas.getContext("2d");
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -222,22 +249,32 @@ function preprocess(canvas) {
 
   for (let i = 0; i < d.length; i += 4) {
     const gray = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
-    const v = gray > 145 ? 255 : 0;
+
+    const v = gray > 130 ? 255 : 0;
+
     d[i] = d[i + 1] = d[i + 2] = v;
   }
 
   ctx.putImageData(img, 0, 0);
 }
 
+// cleaned text → excel
 function exportToExcel(text) {
-  const rows = text
+  const clean = text
+    .replace(/\r/g, "")
+    .replace(/\t/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+
+  const rows = clean
     .split("\n")
-    .filter(Boolean)
-    .map((line) => [line]);
+    .filter((line) => line.trim() !== "")
+    .map((line) => [line.trim()]);
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Tamil_OCR");
+  XLSX.utils.book_append_sheet(wb, ws, "OCR_Data");
 
-  XLSX.writeFile(wb, "tamil_ocr.xlsx");
+  XLSX.writeFile(wb, "ocr_output.xlsx");
 }
