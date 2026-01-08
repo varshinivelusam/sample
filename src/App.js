@@ -21,16 +21,8 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState(0);
 
-  // NEW — language state
-  const [language, setLanguage] = useState("auto");
-
-  // detect best OCR language automatically
-  async function detectLanguage(canvas) {
-    const eng = await Tesseract.recognize(canvas, "eng");
-    const tam = await Tesseract.recognize(canvas, "tam");
-
-    return eng.data.confidence > tam.data.confidence ? "eng" : "tam";
-  }
+  // 🔹 NEW: OCR Language State
+  const [ocrLang, setOcrLang] = useState("tam");
 
   const handleConvert = async () => {
     if (!file || !fromType || !toType) {
@@ -42,14 +34,12 @@ export default function App() {
     setProgress(0);
 
     try {
-      // IMAGE → EXCEL
+      /* IMAGE → EXCEL */
       if (fromType === "image" && toType === "excel") {
         const img = await loadImageToCanvas(file);
         preprocess(img.canvas);
 
-        let langToUse = language === "auto" ? await detectLanguage(img.canvas) : language;
-
-        const result = await Tesseract.recognize(img.canvas, langToUse, {
+        const result = await Tesseract.recognize(img.canvas, ocrLang, {
           logger: (m) => {
             if (m.status === "recognizing text") setProgress(m.progress);
           },
@@ -58,7 +48,7 @@ export default function App() {
         exportToExcel(result.data.text);
       }
 
-      // PDF → EXCEL
+      /* PDF → EXCEL */
       if (fromType === "pdf" && toType === "excel") {
         const buffer = await file.arrayBuffer();
         const pdf = await getDocument({ data: buffer }).promise;
@@ -76,12 +66,9 @@ export default function App() {
           canvas.height = viewport.height;
 
           await page.render({ canvasContext: ctx, viewport }).promise;
-
           preprocess(canvas);
 
-          let langToUse = language === "auto" ? await detectLanguage(canvas) : language;
-
-          const result = await Tesseract.recognize(canvas, langToUse, {
+          const result = await Tesseract.recognize(canvas, ocrLang, {
             logger: (m) => {
               if (m.status === "recognizing text")
                 setProgress((i - 1 + m.progress) / pdf.numPages);
@@ -178,7 +165,17 @@ export default function App() {
               <input
                 type="file"
                 className="form-control"
-                onChange={(e) => setFile(e.target.files[0])}
+                onChange={(e) => {
+                  const f = e.target.files[0];
+                  setFile(f);
+
+                  // 🔹 AUTO English / Tamil switch
+                  if (f && f.name.match(/eng|english/i)) {
+                    setOcrLang("eng");
+                  } else {
+                    setOcrLang("tam");
+                  }
+                }}
               />
             </div>
           </div>
@@ -188,7 +185,6 @@ export default function App() {
               <div className="progress">
                 <div
                   className="progress-bar progress-bar-striped progress-bar-animated"
-                  role="progressbar"
                   style={{ width: `${progress * 100}%` }}
                 >
                   {(progress * 100).toFixed(1)}%
@@ -219,7 +215,8 @@ export default function App() {
   );
 }
 
-// load image into canvas
+/* ---------------- HELPERS ---------------- */
+
 function loadImageToCanvas(file) {
   return new Promise((resolve) => {
     const img = new Image();
@@ -232,10 +229,8 @@ function loadImageToCanvas(file) {
       const canvas = document.createElement("canvas");
       canvas.width = img.width;
       canvas.height = img.height;
-
       const ctx = canvas.getContext("2d");
       ctx.drawImage(img, 0, 0);
-
       resolve({ canvas });
     };
   });
@@ -274,7 +269,6 @@ function exportToExcel(text) {
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "OCR_Data");
-
+  XLSX.utils.book_append_sheet(wb, ws, "OCR_Text");
   XLSX.writeFile(wb, "ocr_output.xlsx");
 }
